@@ -34,12 +34,20 @@ export function ProductForm({
   brands,
   submitLabel,
   existingMedia = [],
+  attachMedia = [],
 }: {
   action: (prev: ActionState<null>, formData: FormData) => Promise<ActionState<null>>;
   values: ProductFormValues;
   brands: BrandOption[];
   submitLabel: string;
   existingMedia?: { id: string; url: string; kind: string }[];
+  /**
+   * Media already in storage that this submission should attach — currently an
+   * imported product photo. Sent as `mediaAssetIds`, which is the field the
+   * create path reads; `existingMedia` is the edit path's field and is ignored
+   * when creating, so an imported picture sent that way would silently vanish.
+   */
+  attachMedia?: { id: string; url: string; kind: string }[];
 }) {
   // Media goes straight to object storage before the action runs, so only IDs
   // cross the Server Action boundary — request bodies are capped well below the
@@ -63,6 +71,10 @@ export function ProductForm({
     <form action={formAction} className="space-y-5">
       {keptMedia.map((id) => (
         <input key={id} type="hidden" name="existingMedia" value={id} />
+      ))}
+
+      {attachMedia.map((media) => (
+        <input key={media.id} type="hidden" name="mediaAssetIds" value={media.id} />
       ))}
 
       <FormMessage state={state} />
@@ -149,9 +161,31 @@ export function ProductForm({
             </fieldset>
           ) : null}
 
+          {attachMedia.length > 0 ? (
+            <div>
+              <p className="mb-2 text-sm font-medium text-ink-800">Imported photo</p>
+              <ul className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+                {attachMedia.map((media) => (
+                  <li key={media.id} className="aspect-square overflow-hidden rounded-lg border border-ink-200">
+                    {media.kind === 'video' ? (
+                      <video src={media.url} className="size-full object-cover" muted playsInline />
+                    ) : (
+                      // Served from our authenticated media route.
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={media.url} alt="" className="size-full object-cover" />
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-1 text-xs text-ink-500">
+                Taken from the page you imported. Add your own below if you would rather use a different one.
+              </p>
+            </div>
+          ) : null}
+
           <div>
             <p className="mb-2 text-sm font-medium text-ink-800">
-              {existingMedia.length > 0 ? 'Add more media' : 'Product photos'}
+              {existingMedia.length > 0 || attachMedia.length > 0 ? 'Add more media' : 'Product photos'}
             </p>
             <MediaDropzone />
           </div>

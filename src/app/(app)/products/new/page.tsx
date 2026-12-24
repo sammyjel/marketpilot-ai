@@ -2,10 +2,10 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Alert, PageHeader } from '@/components/ui/primitives';
-import { ProductForm } from '@/components/products/product-form';
+import { NewProductWorkspace } from '@/components/products/new-product-workspace';
 import { requireCapability } from '@/server/auth/context';
 import { listBrands } from '@/server/services/brands';
-import { createProductAction } from '@/server/actions/products';
+import { createProductAction, importProductAction } from '@/server/actions/products';
 
 export const metadata: Metadata = { title: 'Add product' };
 
@@ -27,11 +27,11 @@ export default async function NewProductPage({ searchParams }: { searchParams: P
         </Alert>
       ) : null}
 
-      <ProductForm
-        action={createProductAction}
-        submitLabel="Save product"
+      <NewProductWorkspace
+        importAction={importProductAction}
+        createAction={createProductAction}
         brands={brands.map((brand) => ({ id: brand.id, name: brand.name, currency: brand.currency }))}
-        values={{
+        initialValues={{
           brandId: brandId ?? brands[0]?.id ?? '',
           name: '',
           description: '',

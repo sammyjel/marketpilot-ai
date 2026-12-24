@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseProductHtml } from '@/server/services/product-import';
+import { normalisePriceForInput, parseProductHtml } from '@/server/services/product-import';
 import { fetchGuarded } from '@/server/services/url-fetch';
 
 /**
@@ -144,5 +144,63 @@ describe('parseProductHtml', () => {
     expect(parsed.name).toBeNull();
     expect(parsed.imageUrl).toBeNull();
     expect(parsed.structured).toBe(false);
+  });
+});
+
+/**
+ * The form accepts digits and at most one decimal point. A scraped price that
+ * does not match shows the customer a validation error on a field they never
+ * typed in, which is a worse first impression than an empty box.
+ */
+describe('normalisePriceForInput', () => {
+  it('keeps a plain price unchanged', () => {
+    expect(normalisePriceForInput('24.99')).toBe('24.99');
+    expect(normalisePriceForInput('7500')).toBe('7500');
+  });
+
+  it('strips currency symbols and words', () => {
+    expect(normalisePriceForInput('USD 24.99')).toBe('24.99');
+    expect(normalisePriceForInput('\u20a67500')).toBe('7500');
+  });
+
+  /**
+   * The two conventions for the same price. Reading one as the other prices a
+   * product at a hundredth of its value, which is the single most damaging
+   * thing this function could do -- the figure goes into a real advert.
+   */
+  it('reads both thousands conventions correctly', () => {
+    expect(normalisePriceForInput('\u20a64,500.00')).toBe('4500.00');
+    expect(normalisePriceForInput('1.299,00')).toBe('1299.00');
+    expect(normalisePriceForInput('1,299.50')).toBe('1299.50');
+  });
+
+  it('treats repeated separators as grouping', () => {
+    expect(normalisePriceForInput('1.299.500')).toBe('1299500');
+    expect(normalisePriceForInput('1,299,500')).toBe('1299500');
+  });
+
+  it('reads a single comma as a decimal comma', () => {
+    expect(normalisePriceForInput('24,99')).toBe('24.99');
+  });
+
+  /**
+   * A three-digit tail is grouping, not a decimal, whichever separator carries
+   * it. Reading NGN 12,000 as twelve naira is the worst available outcome in
+   * the market this sells into, and no product is priced to three decimals.
+   */
+  it('treats a three-digit tail as grouping', () => {
+    expect(normalisePriceForInput('1.299')).toBe('1299');
+    expect(normalisePriceForInput('12,000')).toBe('12000');
+  });
+
+  it('truncates to two decimal places', () => {
+    expect(normalisePriceForInput('24.9999')).toBe('24.99');
+  });
+
+  it('returns empty for nothing usable', () => {
+    expect(normalisePriceForInput(null)).toBe('');
+    expect(normalisePriceForInput('')).toBe('');
+    expect(normalisePriceForInput('Call for price')).toBe('');
+    expect(normalisePriceForInput('.50')).toBe('');
   });
 });

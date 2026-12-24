@@ -22,6 +22,59 @@ import { fetchGuarded } from './url-fetch';
  * of typing rather than a broken import.
  */
 
+/**
+ * Makes a scraped price fit a numeric form field.
+ *
+ * A page may publish "12,000", "₦4,500.00" or "USD 24.99" where the form
+ * accepts digits and at most one decimal point. Handing the raw string to the
+ * input shows the customer a validation error on a field they never typed in,
+ * so the cleaning happens here, next to the parsing that produced it.
+ */
+export function normalisePriceForInput(raw: string | null | undefined): string {
+  if (!raw) return '';
+
+  const cleaned = raw.replace(/[^\d.,]/g, '');
+  if (!cleaned) return '';
+
+  const dots = (cleaned.match(/\./g) ?? []).length;
+  const commas = (cleaned.match(/,/g) ?? []).length;
+
+  // With both separators present the LAST one is the decimal point and the
+  // other groups thousands. That one rule reads "4,500.00" and "1.299,00"
+  // correctly, which matters because they are the same price written two ways
+  // and guessing wrong prices a product at a hundredth of its value.
+  if (dots > 0 && commas > 0) {
+    const decimal = cleaned.lastIndexOf('.') > cleaned.lastIndexOf(',') ? '.' : ',';
+    const at = cleaned.lastIndexOf(decimal);
+    const whole = cleaned.slice(0, at).replace(/[.,]/g, '');
+    const fraction = cleaned.slice(at + 1).replace(/[.,]/g, '').slice(0, 2);
+    if (!whole) return '';
+    return fraction ? `${whole}.${fraction}` : whole;
+  }
+
+  const only = dots > 0 ? '.' : commas > 0 ? ',' : '';
+  if (!only) return cleaned;
+
+  const parts = cleaned.split(only);
+  const tail = parts[parts.length - 1] ?? '';
+
+  // Several separators can only be grouping: 1.299.500 is one and a bit
+  // million, never a decimal.
+  if (parts.length > 2) return parts.join('');
+
+  const head = parts[0] ?? '';
+  if (!head) return '';
+
+  // Three digits after the separator is grouping, whichever separator it is:
+  // "12,000" is twelve thousand and "1.299" is European for 1299. Either could
+  // in principle be a decimal, but product prices are not quoted to three
+  // decimal places -- and reading NGN 12,000 as twelve naira would be by far
+  // the worse mistake in the market this sells into.
+  if (tail.length === 3) return parts.join('');
+
+  return tail ? `${head}.${tail.slice(0, 2)}` : head;
+}
+
 /** The fields a page yields, before any image is fetched or stored. */
 export type ParsedProduct = {
   name: string | null;

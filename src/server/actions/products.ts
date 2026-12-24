@@ -5,9 +5,10 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { type ActionState, failure, fromError, success } from '@/lib/action-state';
 import { AppError } from '@/lib/errors';
-import { requireAuth } from '@/server/auth/context';
+import { assertCapability, requireAuth } from '@/server/auth/context';
 import { getMedia, uploadMedia } from '@/server/services/media';
 import { createProduct, deleteProduct, updateProduct } from '@/server/services/products';
+import { importProductFromUrl, normalisePriceForInput } from '@/server/services/product-import';
 
 const productSchema = z.object({
   brandId: z.uuid('Choose a brand.'),
@@ -82,6 +83,91 @@ async function uploadFiles(
   }
 
   return ids;
+}
+
+/**
+ * A product drafted from a public page, ready to fill the form with.
+ *
+ * Deliberately a DRAFT and not a saved product. Everything the AI later writes
+ * for seven platforms is derived from these fields, so a wrong scrape would
+ * become a wrong advert in front of a real audience. A person confirms the
+ * fields first; `missing` tells them where to look.
+ */
+export type ImportedDraft = {
+  values: {
+    name: string;
+    description: string;
+    price: string;
+    currency: string;
+    category: string;
+    productUrl: string;
+  };
+  /** The imported picture, already stored, or null if the page had none we could fetch. */
+  media: { id: string; url: string; kind: string } | null;
+  missing: string[];
+  sourceUrl: string;
+};
+
+const importSchema = z.object({
+  url: z.url('Enter a full product URL including https://'),
+  brandId: z.uuid('Choose a brand first.'),
+});
+
+/**
+ * Drafts a product from a URL the customer pasted.
+ *
+ * The fetch itself is guarded against pointing this server at its own private
+ * network — see `url-fetch.ts`. That matters more here than on a managed host:
+ * this box also runs PostgreSQL on loopback and two other projects.
+ */
+export async function importProductAction(
+  _prev: ActionState<ImportedDraft>,
+  formData: FormData,
+): Promise<ActionState<ImportedDraft>> {
+  const parsed = importSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) {
+    return failure('validation_failed', 'Please correct the highlighted fields.', fieldErrors(parsed.error));
+  }
+
+  try {
+    const ctx = await requireAuth();
+    assertCapability(ctx, 'product:write');
+
+    const imported = await importProductFromUrl(ctx, parsed.data.url, { brandId: parsed.data.brandId });
+
+    let media: ImportedDraft['media'] = null;
+    if (imported.mediaAssetId) {
+      const asset = await getMedia(ctx, imported.mediaAssetId);
+      media = {
+        id: asset.id,
+        kind: asset.kind,
+        url: `/api/media/file/${encodeURIComponent(asset.thumbnailKey ?? asset.storageKey)}`,
+      };
+    }
+
+    const draft: ImportedDraft = {
+      values: {
+        name: imported.name ?? '',
+        description: imported.description ?? '',
+        price: normalisePriceForInput(imported.price),
+        currency: (imported.currency ?? '').slice(0, 3).toUpperCase(),
+        category: imported.category ?? '',
+        productUrl: imported.sourceUrl,
+      },
+      media,
+      missing: imported.missing,
+      sourceUrl: imported.sourceUrl,
+    };
+
+    const message =
+      imported.missing.length > 0
+        ? `Imported. Check the details — we could not find: ${imported.missing.join(', ')}.`
+        : 'Imported. Check the details before saving.';
+
+    return success(draft, message);
+  } catch (error) {
+    return fromError(error);
+  }
 }
 
 export async function createProductAction(_prev: ActionState<null>, formData: FormData): Promise<ActionState<null>> {
