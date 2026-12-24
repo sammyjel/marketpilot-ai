@@ -30,7 +30,13 @@ const schema = z.object({
   IMAGE_PROVIDER: z.enum(['mock', 'openai', 'stability']).default('mock'),
   IMAGE_PROVIDER_API_KEY: optional,
 
-  VIDEO_PROVIDER: z.enum(['mock', 'replicate']).default('mock'),
+  /**
+   * `compositor` animates the real product photo with ffmpeg and costs nothing
+   * per render, which is why it is the default. `replicate` invents a scene and
+   * bills per video. `mock` disables video entirely and still produces the
+   * storyboard and script.
+   */
+  VIDEO_PROVIDER: z.enum(['mock', 'compositor', 'replicate']).default('compositor'),
   VIDEO_PROVIDER_API_KEY: optional,
 
   VOICE_PROVIDER: z.enum(['mock', 'elevenlabs']).default('mock'),

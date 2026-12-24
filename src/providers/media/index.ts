@@ -2,6 +2,7 @@ import { env } from '@/lib/env';
 import { CompositorImageProvider } from './compositor';
 import { OpenAiImageProvider, StabilityImageProvider } from './image-providers';
 import { ReplicateVideoProvider, UnavailableVideoProvider } from './video';
+import { CompositorVideoProvider } from './video-compositor';
 import { ElevenLabsVoiceProvider, UnavailableVoiceProvider } from './voice';
 import type { ImageGenerationProvider, VideoGenerationProvider, VoiceGenerationProvider } from './types';
 
@@ -39,15 +40,36 @@ export function productSafeImageGenerator(): ImageGenerationProvider {
   return new CompositorImageProvider();
 }
 
+/**
+ * Video generation.
+ *
+ * The compositor is the default rather than a fallback. It animates the real
+ * product photograph for nothing, where a generative model invents the product
+ * and bills $0.50 a video — more than the Agency plan earns if a subscriber
+ * uses their allowance. Generative video is therefore something a customer opts
+ * into, not the baseline.
+ *
+ * `mock` still means genuinely unavailable, so a test or a deliberately
+ * stubbed environment keeps reporting that video cannot be produced.
+ */
 export function videoGenerator(): VideoGenerationProvider {
   if (videoProvider) return videoProvider;
   const config = env();
 
-  videoProvider =
-    config.MOCK_EXTERNAL_SERVICES || config.VIDEO_PROVIDER === 'mock' || !config.VIDEO_PROVIDER_API_KEY
-      ? new UnavailableVideoProvider()
-      : new ReplicateVideoProvider(config.VIDEO_PROVIDER_API_KEY);
+  if (config.MOCK_EXTERNAL_SERVICES || config.VIDEO_PROVIDER === 'mock') {
+    videoProvider = new UnavailableVideoProvider();
+    return videoProvider;
+  }
 
+  if (config.VIDEO_PROVIDER === 'replicate' && config.VIDEO_PROVIDER_API_KEY) {
+    videoProvider = new ReplicateVideoProvider(config.VIDEO_PROVIDER_API_KEY);
+    return videoProvider;
+  }
+
+  // Covers 'compositor' and a 'replicate' setting with no key: rendering the
+  // real product is a better answer than reporting no video at all.
+  const compositor = new CompositorVideoProvider();
+  videoProvider = compositor.isConfigured() ? compositor : new UnavailableVideoProvider();
   return videoProvider;
 }
 
