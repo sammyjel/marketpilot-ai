@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { toPublicError } from '@/lib/errors';
 import { logger } from '@/lib/logger';
+import { webhookSignatureHeader } from '@/providers/billing';
 import { handleBillingWebhook } from '@/server/services/billing';
 
 /**
@@ -12,7 +13,9 @@ import { handleBillingWebhook } from '@/server/services/billing';
  */
 export async function POST(request: Request): Promise<Response> {
   const payload = await request.text();
-  const signature = request.headers.get('stripe-signature');
+  // Each processor names its authentication header differently, so the active
+  // adapter decides which one to read rather than assuming Stripe's.
+  const signature = request.headers.get(webhookSignatureHeader());
 
   try {
     await handleBillingWebhook(payload, signature);

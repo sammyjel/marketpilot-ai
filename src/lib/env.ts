@@ -70,9 +70,15 @@ const schema = z.object({
   X_CLIENT_ID: optional,
   X_CLIENT_SECRET: optional,
 
-  BILLING_PROVIDER: z.enum(['mock', 'stripe']).default('mock'),
+  BILLING_PROVIDER: z.enum(['mock', 'stripe', 'paystack', 'flutterwave']).default('mock'),
   BILLING_SECRET: optional,
   BILLING_WEBHOOK_SECRET: optional,
+  /**
+   * Currency this installation charges in. Each plan carries a real price per
+   * currency rather than a converted one, so this selects which price is shown
+   * and charged — it is not an exchange-rate setting.
+   */
+  BILLING_CURRENCY: z.enum(['USD', 'NGN']).default('USD'),
 
   RUN_INLINE_WORKER: booleanish.default(true),
 

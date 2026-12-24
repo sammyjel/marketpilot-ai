@@ -2,6 +2,10 @@ import { AppError } from '@/lib/errors';
 import { env } from '@/lib/env';
 import { logger } from '@/lib/logger';
 import type { PlanTier } from '@/lib/plans';
+// These adapters import only TYPES from this module, so the cycle is erased at
+// compile time and there is no runtime import loop.
+import { PaystackBillingProvider } from './paystack';
+import { FlutterwaveBillingProvider } from './flutterwave';
 
 export type CheckoutSession = {
   /** Where to send the browser. Null when the change applied immediately. */
@@ -25,6 +29,36 @@ export type WebhookResult = {
   planTier?: PlanTier;
   status?: BillingCustomer['status'];
   currentPeriodEnd?: Date;
+  /**
+   * The processor's id for the subscription, when the event carries one.
+   *
+   * Needed because some processors only reveal the handle required to cancel
+   * once, in the event that creates the subscription. If it is not persisted
+   * then, a later cancellation has nothing to call with.
+   */
+  externalSubscriptionId?: string;
+};
+
+/**
+ * What the processor itself says about one transaction.
+ *
+ * Every field here is read from the PROCESSOR's record, never from the browser.
+ * The customer controls every byte of the redirect URL they come back on, so a
+ * plan tier taken from a query string would be a free upgrade for anyone able
+ * to edit one.
+ */
+export type TransactionVerification = {
+  /** True only when the processor confirms the money actually arrived. */
+  settled: boolean;
+  organizationId?: string;
+  planTier?: PlanTier;
+  /** Amount actually paid, in major units, for checking against the price. */
+  amountPaid?: number;
+  currency?: string;
+  currentPeriodEnd?: Date;
+  externalSubscriptionId?: string;
+  /** Why it was not settled. For the log only — never shown to a customer. */
+  reason?: string;
 };
 
 /**
@@ -50,6 +84,17 @@ export interface BillingProvider {
   cancelSubscription(subscriptionId: string): Promise<void>;
 
   verifyWebhook(payload: string, signature: string | null): Promise<WebhookResult>;
+
+  /**
+   * Asks the processor directly whether a transaction completed.
+   *
+   * This is the SECOND confirmation channel, used when the customer returns
+   * from checkout. The webhook is the first. A flow with only one channel
+   * takes a customer's money and leaves them on their old plan every time that
+   * channel is quiet — which is not hypothetical: a sister project lost an
+   * order exactly that way on 22 October 2026, when no webhook arrived at all.
+   */
+  verifyTransaction(reference: string): Promise<TransactionVerification>;
 }
 
 /**
@@ -83,6 +128,12 @@ export class MockBillingProvider implements BillingProvider {
 
   async verifyWebhook(): Promise<WebhookResult> {
     return { handled: false };
+  }
+
+  async verifyTransaction(): Promise<TransactionVerification> {
+    // Mock checkout applies the plan inline and never sends the browser away,
+    // so there is no transaction to come back and confirm.
+    return { settled: false, reason: 'the mock provider has no transactions' };
   }
 }
 
@@ -127,6 +178,23 @@ export class StripeBillingProvider implements BillingProvider {
       const text = await response.text();
       logger.error('billing.stripe_error', { path, status: response.status, body: text.slice(0, 300) });
       throw new AppError('provider_unavailable', 'The payment provider rejected that request. Please try again.', {
+        retryable: response.status >= 500,
+      });
+    }
+
+    return (await response.json()) as T;
+  }
+
+  /** Reads one object back. `call` only posts, and retrieval needs a GET. */
+  private async get<T>(path: string): Promise<T> {
+    const response = await fetch(`${STRIPE_API}${path}`, {
+      headers: { authorization: `Bearer ${this.assertKey()}` },
+    });
+
+    if (!response.ok) {
+      const text = await response.text();
+      logger.error('billing.stripe_error', { path, status: response.status, body: text.slice(0, 300) });
+      throw new AppError('provider_unavailable', 'The payment provider could not be reached. Please try again.', {
         retryable: response.status >= 500,
       });
     }
@@ -256,6 +324,35 @@ export class StripeBillingProvider implements BillingProvider {
         return { handled: false };
     }
   }
+
+  async verifyTransaction(reference: string): Promise<TransactionVerification> {
+    const session = await this.get<{
+      payment_status?: string;
+      amount_total?: number;
+      currency?: string;
+      subscription?: string | null;
+      client_reference_id?: string | null;
+      metadata?: Record<string, string> | null;
+    }>(`/checkout/sessions/${encodeURIComponent(reference)}`);
+
+    // 'no_payment_required' covers a fully-discounted session, which is still
+    // a completed checkout.
+    if (session.payment_status !== 'paid' && session.payment_status !== 'no_payment_required') {
+      return { settled: false, reason: `payment_status ${session.payment_status ?? 'missing'}` };
+    }
+
+    const organizationId = session.metadata?.['organizationId'] ?? session.client_reference_id ?? undefined;
+
+    return {
+      settled: true,
+      ...(organizationId ? { organizationId } : {}),
+      ...(session.metadata?.['planTier'] ? { planTier: session.metadata['planTier'] as PlanTier } : {}),
+      // Stripe reports totals in the currency's smallest unit.
+      ...(typeof session.amount_total === 'number' ? { amountPaid: session.amount_total / 100 } : {}),
+      ...(session.currency ? { currency: session.currency.toUpperCase() } : {}),
+      ...(session.subscription ? { externalSubscriptionId: session.subscription } : {}),
+    };
+  }
 }
 
 let cached: BillingProvider | undefined;
@@ -264,14 +361,50 @@ export function billing(): BillingProvider {
   if (cached) return cached;
   const config = env();
 
-  cached =
-    config.MOCK_EXTERNAL_SERVICES || config.BILLING_PROVIDER === 'mock' || !config.BILLING_SECRET
-      ? new MockBillingProvider()
-      : new StripeBillingProvider(config.BILLING_SECRET, config.BILLING_WEBHOOK_SECRET);
+  // Mock wins whenever external services are stubbed or no secret is present,
+  // so a misconfigured deployment degrades to "no money moves" rather than
+  // half-attempting a real charge.
+  if (config.MOCK_EXTERNAL_SERVICES || config.BILLING_PROVIDER === 'mock' || !config.BILLING_SECRET) {
+    cached = new MockBillingProvider();
+    return cached;
+  }
+
+  switch (config.BILLING_PROVIDER) {
+    case 'paystack':
+      cached = new PaystackBillingProvider(config.BILLING_SECRET, config.BILLING_CURRENCY);
+      break;
+    case 'flutterwave':
+      cached = new FlutterwaveBillingProvider(
+        config.BILLING_SECRET,
+        config.BILLING_WEBHOOK_SECRET,
+        config.BILLING_CURRENCY,
+      );
+      break;
+    default:
+      cached = new StripeBillingProvider(config.BILLING_SECRET, config.BILLING_WEBHOOK_SECRET);
+  }
 
   return cached;
 }
 
 export function isMockBilling(): boolean {
   return billing().name === 'mock';
+}
+
+/**
+ * Which request header carries this processor's webhook authentication.
+ *
+ * Each processor names it differently, and reading the wrong header means
+ * every webhook fails verification — so the mapping lives next to the
+ * adapters instead of being hard-coded in the route.
+ */
+export const WEBHOOK_SIGNATURE_HEADERS: Record<string, string> = {
+  stripe: 'stripe-signature',
+  paystack: 'x-paystack-signature',
+  flutterwave: 'verif-hash',
+  mock: 'x-mock-signature',
+};
+
+export function webhookSignatureHeader(): string {
+  return WEBHOOK_SIGNATURE_HEADERS[billing().name] ?? 'stripe-signature';
 }

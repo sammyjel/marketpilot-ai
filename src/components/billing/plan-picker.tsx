@@ -11,7 +11,9 @@ type PlanOption = {
   tier: string;
   name: string;
   description: string;
-  monthlyPriceUsd: number;
+  /** Already formatted in the billing currency by the server. */
+  priceLabel: string;
+  isFree: boolean;
   highlights: string[];
   highlighted: boolean;
 };
@@ -50,8 +52,8 @@ export function PlanPicker({
               </div>
 
               <p className="mt-2 text-2xl font-semibold text-ink-900">
-                {plan.monthlyPriceUsd === 0 ? 'Free' : `$${plan.monthlyPriceUsd}`}
-                {plan.monthlyPriceUsd > 0 ? <span className="text-sm font-normal text-ink-500">/mo</span> : null}
+                {plan.priceLabel}
+                {!plan.isFree ? <span className="text-sm font-normal text-ink-500">/mo</span> : null}
               </p>
               <p className="mt-1 text-xs text-ink-600">{plan.description}</p>
 
@@ -73,7 +75,7 @@ export function PlanPicker({
                     size="sm"
                     pendingLabel={mock ? 'Switching…' : 'Opening checkout…'}
                   >
-                    {mock ? 'Switch' : plan.monthlyPriceUsd === 0 ? 'Downgrade' : 'Choose'}
+                    {mock ? 'Switch' : plan.isFree ? 'Downgrade' : 'Choose'}
                   </SubmitButton>
                 </form>
               ) : null}

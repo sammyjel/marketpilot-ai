@@ -4,20 +4,46 @@ import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { Alert, Badge, PageHeader } from '@/components/ui/primitives';
 import { PlanPicker } from '@/components/billing/plan-picker';
 import { UsageMeters } from '@/components/billing/usage-meters';
-import { PLANS, planFor } from '@/lib/plans';
+import { env } from '@/lib/env';
+import { PLANS, formatPrice, planFor } from '@/lib/plans';
 import { isMockBilling } from '@/providers/billing';
 import { requireCapability } from '@/server/auth/context';
-import { getSubscription } from '@/server/services/billing';
+import { confirmCheckout, getSubscription } from '@/server/services/billing';
 import { getUsageSummary } from '@/server/services/usage';
 
 export const metadata: Metadata = { title: 'Billing' };
 
-export default async function BillingPage({ searchParams }: { searchParams: Promise<{ changed?: string }> }) {
+/**
+ * Each processor names the reference it appends to the return URL differently,
+ * and some append more than one. Any of these is the handle for the
+ * transaction the customer has just completed.
+ */
+type CheckoutReturn = {
+  changed?: string;
+  /** Paystack */
+  reference?: string;
+  trxref?: string;
+  /** Flutterwave */
+  tx_ref?: string;
+  /** Stripe */
+  session_id?: string;
+};
+
+export default async function BillingPage({ searchParams }: { searchParams: Promise<CheckoutReturn> }) {
   const ctx = await requireCapability('billing:manage');
   const params = await searchParams;
 
+  // Confirming on return is a write during a GET, which is deliberate: it is
+  // how every one of these processors expects a return URL to behave, and it
+  // is the only moment we know a customer has finished paying. It is safe to
+  // repeat -- the verification is authoritative and applying is idempotent --
+  // so a reload or a back button costs nothing.
+  const reference = params.reference ?? params.trxref ?? params.tx_ref ?? params.session_id;
+  const confirmed = reference ? await confirmCheckout(ctx.organization.id, reference) : false;
+
   const [subscription, usage] = await Promise.all([getSubscription(ctx), getUsageSummary(ctx)]);
   const plan = planFor(subscription.planTier);
+  const currency = env().BILLING_CURRENCY;
 
   return (
     <div className="space-y-6">
@@ -26,12 +52,26 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
         description="Your plan sets the monthly allowances. Expensive generations are refused before they run, never billed by surprise."
       />
 
-      {params.changed ? <Alert tone="success">Your plan has been updated.</Alert> : null}
+      {confirmed || params.changed ? <Alert tone="success">Your plan has been updated.</Alert> : null}
+
+      {/*
+        The customer came back from a payment page and we could not confirm it.
+        Saying nothing here is the worst option available: they would believe
+        the payment failed and pay again. The webhook may still arrive, so the
+        honest message is that it is pending, not that it failed.
+      */}
+      {reference && !confirmed ? (
+        <Alert tone="warning" title="We are still confirming your payment">
+          If money has left your account, your plan will update within a few minutes — you do not need to pay again.
+          Refresh this page, and contact us if it has not changed within the hour.
+        </Alert>
+      ) : null}
 
       {isMockBilling() ? (
         <Alert tone="warning" title="No payment provider configured">
-          Plan changes apply immediately here and no money moves. Set <code>BILLING_PROVIDER=stripe</code> and{' '}
-          <code>BILLING_SECRET</code> to take real payments.
+          Plan changes apply immediately here and no money moves. Set <code>BILLING_PROVIDER</code> to{' '}
+          <code>paystack</code>, <code>flutterwave</code> or <code>stripe</code>, along with{' '}
+          <code>BILLING_SECRET</code>, to take real payments.
         </Alert>
       ) : null}
 
@@ -70,7 +110,8 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
               tier: entry.tier,
               name: entry.name,
               description: entry.description,
-              monthlyPriceUsd: entry.monthlyPriceUsd,
+              priceLabel: formatPrice(entry.prices[currency], currency),
+              isFree: entry.prices[currency] === 0,
               highlights: entry.highlights,
               highlighted: entry.highlighted ?? false,
             }))}

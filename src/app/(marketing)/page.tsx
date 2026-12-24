@@ -16,7 +16,8 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/primitives';
 import { FeatureCard, Section, SectionHeading, StepCard } from '@/components/marketing/sections';
 import { PLATFORMS, PLATFORM_META } from '@/lib/platforms';
-import { PLANS } from '@/lib/plans';
+import { env } from '@/lib/env';
+import { PLANS, formatPrice } from '@/lib/plans';
 import { getDictionary } from '@/i18n';
 
 const FAQS = [
@@ -52,6 +53,7 @@ const FAQS = [
 
 export default async function HomePage() {
   const dict = await getDictionary();
+  const currency = env().BILLING_CURRENCY;
 
   return (
     <>
@@ -284,8 +286,8 @@ export default async function HomePage() {
               ) : null}
               <h3 className="text-sm font-semibold uppercase tracking-wide text-ink-500">{plan.name}</h3>
               <p className="mt-3 text-3xl font-semibold text-ink-900">
-                {plan.monthlyPriceUsd === 0 ? 'Free' : `$${plan.monthlyPriceUsd}`}
-                {plan.monthlyPriceUsd > 0 ? <span className="text-sm font-normal text-ink-500">/mo</span> : null}
+                {formatPrice(plan.prices[currency], currency)}
+                {plan.prices[currency] > 0 ? <span className="text-sm font-normal text-ink-500">/mo</span> : null}
               </p>
               <p className="mt-2 text-sm text-ink-600">{plan.description}</p>
               <ul className="mt-5 space-y-2 text-sm text-ink-700">
@@ -297,7 +299,7 @@ export default async function HomePage() {
                 ))}
               </ul>
               <Button asChild variant={plan.highlighted ? 'primary' : 'outline'} className="mt-6 w-full">
-                <Link href="/signup">{plan.monthlyPriceUsd === 0 ? 'Start free' : `Choose ${plan.name}`}</Link>
+                <Link href="/signup">{plan.prices[currency] === 0 ? 'Start free' : `Choose ${plan.name}`}</Link>
               </Button>
             </div>
           ))}

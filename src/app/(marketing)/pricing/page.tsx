@@ -3,7 +3,8 @@ import Link from 'next/link';
 import { CheckCircle2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Section, SectionHeading } from '@/components/marketing/sections';
-import { PLANS, USAGE_METRIC_LABELS, type UsageMetric } from '@/lib/plans';
+import { env } from '@/lib/env';
+import { PLANS, formatPrice, USAGE_METRIC_LABELS, type UsageMetric } from '@/lib/plans';
 
 export const metadata: Metadata = {
   title: 'Pricing',
@@ -34,6 +35,8 @@ function formatLimit(key: string, value: number | null): string {
 }
 
 export default function PricingPage() {
+  const currency = env().BILLING_CURRENCY;
+
   return (
     <>
       <Section>
@@ -61,8 +64,8 @@ export default function PricingPage() {
 
               <h2 className="text-sm font-semibold uppercase tracking-wide text-ink-500">{plan.name}</h2>
               <p className="mt-3 text-3xl font-semibold text-ink-900">
-                {plan.monthlyPriceUsd === 0 ? 'Free' : `$${plan.monthlyPriceUsd}`}
-                {plan.monthlyPriceUsd > 0 ? <span className="text-sm font-normal text-ink-500">/mo</span> : null}
+                {formatPrice(plan.prices[currency], currency)}
+                {plan.prices[currency] > 0 ? <span className="text-sm font-normal text-ink-500">/mo</span> : null}
               </p>
               <p className="mt-2 text-sm text-ink-600">{plan.description}</p>
 
@@ -76,7 +79,7 @@ export default function PricingPage() {
               </ul>
 
               <Button asChild variant={plan.highlighted ? 'primary' : 'outline'} className="mt-6 w-full">
-                <Link href="/signup">{plan.monthlyPriceUsd === 0 ? 'Start free' : `Choose ${plan.name}`}</Link>
+                <Link href="/signup">{plan.prices[currency] === 0 ? 'Start free' : `Choose ${plan.name}`}</Link>
               </Button>
             </div>
           ))}
